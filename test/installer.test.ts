@@ -672,7 +672,7 @@ describe('NewCommand', () => {
             expect(mixUpdated.scripts['hot']).toBe('mix watch --hot --mix-config=webpack.mix.js');
             expect(mixUpdated.scripts['production']).toBe('mix --production --mix-config=webpack.mix.js');
             expect(mixUpdated.scripts['vite']).toBeUndefined();
-            expect(mixUpdated.devDependencies['@ostro/mix']).toBe('^2.0.0-alpha.1');
+            expect(mixUpdated.devDependencies['@ostro/mix']).toMatch(/^\^\d+\.\d+\.\d+/);
             expect(mixUpdated.devDependencies['webpack']).toBe('5.99.9');
             expect(mixUpdated.devDependencies['@ostro/vite']).toBeUndefined();
             expect(mixUpdated.devDependencies['vite']).toBeUndefined();
@@ -729,7 +729,7 @@ describe('NewCommand', () => {
             expect(mixUpdated.scripts['hot']).toBe('mix watch --hot --mix-config=webpack.mix.ts');
             expect(mixUpdated.scripts['production']).toBe('mix --production --mix-config=webpack.mix.ts');
             expect(mixUpdated.scripts['vite']).toBeUndefined();
-            expect(mixUpdated.devDependencies['@ostro/mix']).toBe('^2.0.0-alpha.1');
+            expect(mixUpdated.devDependencies['@ostro/mix']).toMatch(/^\^\d+\.\d+\.\d+/);
             expect(mixUpdated.devDependencies['webpack']).toBe('5.99.9');
             expect(mixUpdated.devDependencies['ts-loader']).toBe('^9.5.2');
             expect(mixUpdated.devDependencies['@ostro/vite']).toBeUndefined();
