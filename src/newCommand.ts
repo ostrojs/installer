@@ -132,7 +132,7 @@ class NewCommand extends Command {
 
             tempWorkingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ostro-install-'));
 
-            const targetPkg: string = this.input.getOption('dev') ? '@ostro/ostro@dev' : '@ostro/ostro@alpha';
+            const targetPkg: string = this.input.getOption('dev') ? '@ostro/ostro@dev' : '@ostro/ostro@latest';
             const registryFlag: string = process.env.npm_config_registry ? ` --registry ${process.env.npm_config_registry}` : '';
             let $url: string = (this.runCommandsSync([`npm v ${targetPkg} dist.tarball${registryFlag}`]) || '').trim();
             if (!$url) {
@@ -832,7 +832,7 @@ class NewCommand extends Command {
             if (pkg.devDependencies) {
                 delete pkg.devDependencies['@ostro/vite'];
                 delete pkg.devDependencies['vite'];
-                pkg.devDependencies['@ostro/mix'] = '^2.0.0-alpha.1';
+                pkg.devDependencies['@ostro/mix'] = this.resolveLatestVersion('@ostro/mix');
                 pkg.devDependencies['webpack'] = '5.99.9';
                 pkg.devDependencies['ts-loader'] = '^9.5.2';
             }
@@ -846,6 +846,12 @@ class NewCommand extends Command {
      * @param directory - Application root directory path.
      * @param builder - Asset bundler ('vite' or 'mix').
      */
+    protected resolveLatestVersion(pkgName: string): string {
+        const registryFlag = process.env.npm_config_registry ? ` --registry=${process.env.npm_config_registry}` : "";
+        const version = (this.runCommandsSync([`npm show ${pkgName} version${registryFlag}`]) || "").trim();
+        return version ? `^${version}` : "latest";
+    }
+
     public updatePackageJsonForJavaScript(directory: string, builder: 'vite' | 'mix' = 'vite'): void {
         const pkgPath: string = path.join(directory, 'package.json');
         if (!fs.existsSync(pkgPath)) return;
@@ -892,7 +898,7 @@ class NewCommand extends Command {
             if (builder === 'mix') {
                 delete pkg.devDependencies['@ostro/vite'];
                 delete pkg.devDependencies['vite'];
-                pkg.devDependencies['@ostro/mix'] = '^2.0.0-alpha.1';
+                pkg.devDependencies['@ostro/mix'] = this.resolveLatestVersion('@ostro/mix');
                 pkg.devDependencies['webpack'] = '5.99.9';
             }
             pkg.devDependencies.eslint = '^9.20.0';
