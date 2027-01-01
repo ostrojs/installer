@@ -468,6 +468,10 @@ class NewCommand extends Command {
             fs.rmSync(distDir, { recursive: true, force: true });
         }
         this.cleanJavaScriptArtifacts(directory);
+        const appConfig = path.join(directory, 'config', 'app.js');
+        if (fs.existsSync(appConfig)) {
+            this.replaceInFile(/(['"]typescript['"]\s*:\s*)true\b/, '$1false', appConfig);
+        }
         this.removeTypeScriptArtifacts(directory);
         this.configureAssetPipeline(directory, 'js', builder);
         this.updatePackageJsonForJavaScript(directory, builder);

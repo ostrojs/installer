@@ -6,9 +6,52 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { EventEmitter } from 'node:events';
 
-import NewCommand from '../src/newCommand';
+import CurrentCommand from '../src/newCommand';
+import LegacyCommand from '../src/newCommand 3';
 
-describe('NewCommand', () => {
+type NewCommand = CurrentCommand | LegacyCommand;
+
+test('JavaScript conversion disables TypeScript in the compiled application config', async () => {
+    const cmd = new CurrentCommand();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-app-config-'));
+    try {
+        const config = path.join(dir, '.dist', 'config');
+        fs.mkdirSync(config, { recursive: true });
+        fs.writeFileSync(path.join(config, 'app.js'), "module.exports = { 'typescript': true, 'debug': true };");
+        jest.spyOn(cmd, 'buildWithTsc').mockResolvedValue();
+        jest.spyOn(cmd, 'installJavaScriptLintDependencies').mockResolvedValue();
+        await cmd.convertToJavaScript(dir);
+        expect(fs.readFileSync(path.join(dir, 'config', 'app.js'), 'utf8'))
+            .toContain("'typescript': false, 'debug': true");
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('mix falls back to latest when the registry returns no version', () => {
+    const cmd = new CurrentCommand();
+    jest.replaceProperty(process, 'env', { ...process.env, npm_config_registry: 'https://registry.example' });
+    try {
+        const lookup = jest.spyOn(cmd, 'runCommandsSync').mockReturnValue('');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-mix-version-'));
+        try {
+            const file = path.join(dir, 'package.json');
+            fs.writeFileSync(file, '{"devDependencies":{}}');
+            cmd.updatePackageJsonForJavaScript(dir, 'mix');
+            expect(lookup).toHaveBeenCalledWith(['npm show @ostro/mix version --registry=https://registry.example']);
+            expect(JSON.parse(fs.readFileSync(file, 'utf8')).devDependencies['@ostro/mix']).toBe('latest');
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    } finally {
+        jest.restoreAllMocks();
+    }
+});
+
+describe.each([
+    ['newCommand', CurrentCommand],
+    ['newCommand 3', LegacyCommand],
+] as const)('%s', (_, NewCommand) => {
     let originalExit: typeof process.exit;
     let originalStdoutWrite: typeof process.stdout.write;
     let originalIsTTY: boolean | undefined;
@@ -346,7 +389,7 @@ describe('NewCommand', () => {
             cmd.info = jest.fn();
             cmd.input = {
                 getArgument: jest.fn().mockReturnValue('failing-app'),
-                getOption: jest.fn().mockReturnValue(false)
+                getOption: jest.fn().mockImplementation((key: string) => key === 'dev')
             };
 
             jest.spyOn(cmd, 'verifyApplicationDoesntExist').mockImplementation(() => {});
@@ -354,17 +397,17 @@ describe('NewCommand', () => {
                 const cmdStr: string = cmds[0];
                 if (cmdStr.includes('npm show @ostro/installer version')) return '1.0.0';
                 if (cmdStr.includes('npm ls @ostro/installer -g version')) return '@ostro/installer@1.0.0';
-                if (cmdStr.includes('npm v @ostro/ostro dist.tarball')) return 'https://registry.npmjs.org/tarball.tgz';
                 return '';
             });
             jest.spyOn(fs, 'mkdirSync').mockImplementation((() => undefined) as unknown as typeof fs.mkdirSync);
             const rmSyncSpy = jest.spyOn(fs, 'rmSync').mockImplementation(() => {});
             // Fail during runCommandsAsync (crafting step)
-            jest.spyOn(cmd, 'runCommandsAsync').mockRejectedValue(new Error('Crafting failed'));
+            jest.spyOn(cmd, 'runCommandsAsync').mockRejectedValue(Object.assign(new Error('Crafting failed'), { stdout: 'out', stderr: 'err' }));
 
+            jest.replaceProperty(process, 'env', { ...process.env, npm_config_registry: 'https://registry.example' });
             await cmd.handle();
 
-            expect(cmd.error).toHaveBeenCalledWith(expect.stringContaining('Installation failed: Crafting failed'));
+            expect(cmd.error).toHaveBeenCalledWith(expect.stringContaining('Installation failed: Crafting failed\nout\nerr'));
             expect(rmSyncSpy).toHaveBeenCalled();
             expect(process.exit).toHaveBeenCalledWith(1);
         });
@@ -545,6 +588,7 @@ describe('NewCommand', () => {
         mockChild.stderr = new EventEmitter();
         jest.spyOn(child_process, 'exec').mockReturnValue(mockChild);
 
+        jest.replaceProperty(process, 'env', { ...process.env, npm_config_registry: 'https://registry.example' });
         const promise = cmd.runNpmInstallWithRealtimeLog('/dummy/dir', '[5/7]');
         // Emit whitespace and empty lines only
         mockChild.stdout.emit('data', '   \n\n  \n');
@@ -664,6 +708,7 @@ describe('NewCommand', () => {
             expect(updated.devDependencies.other).toBe('1.0.0');
 
             // When builder is mix
+            jest.spyOn(cmd, 'runCommandsSync').mockReturnValue('2.0.1');
             cmd.updatePackageJsonForJavaScript(tmpDir, 'mix');
             const mixUpdated = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
             expect(mixUpdated.scripts['development']).toBe('mix --mix-config=webpack.mix.js');
@@ -721,6 +766,7 @@ describe('NewCommand', () => {
             expect(updated.scripts['build']).toBe('npm run lint:check && ostro-build');
 
             // With builder = mix
+            jest.spyOn(cmd, 'runCommandsSync').mockReturnValue('2.0.1');
             cmd.updatePackageJsonForTypeScript(tmpDir, 'mix');
             const mixUpdated = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
             expect(mixUpdated.scripts['development']).toBe('mix --mix-config=webpack.mix.ts');
@@ -837,7 +883,10 @@ describe('NewCommand', () => {
         jest.spyOn(cmd, 'installJavaScriptLintDependencies').mockResolvedValue();
 
         try {
-            await cmd.convertToJavaScript(tmpDir, 'vite');
+            fs.writeFileSync(path.join(tmpDir, 'jest.config.ts'), '');
+            cmd.updateJestConfigForJavaScript(tmpDir);
+            expect(fs.existsSync(path.join(tmpDir, 'jest.config.ts'))).toBe(false);
+            await cmd.convertToJavaScript(tmpDir);
             expect(cmd.buildWithTsc).toHaveBeenCalledWith(tmpDir);
             expect(fs.existsSync(path.join(tmpDir, 'app.js'))).toBe(true);
             expect(fs.existsSync(path.join(tmpDir, 'app.ts'))).toBe(false);
@@ -916,6 +965,9 @@ describe('NewCommand', () => {
             fs.writeFileSync(path.join(tmpDir, 'tsconfig.build.json'), '{}');
             await cmd.buildWithTsc(tmpDir);
             expect(runAsyncSpy).toHaveBeenCalledWith([`${tscCmd} -p tsconfig.build.json`], { cwd: tmpDir });
+            fs.writeFileSync(path.join(tmpDir, 'tsconfig.json'), '{}');
+            await cmd.buildWithTsc(tmpDir);
+            expect(runAsyncSpy).toHaveBeenLastCalledWith([`${tscCmd} -p tsconfig.json`], { cwd: tmpDir });
         } finally {
             if (fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
         }
@@ -934,6 +986,7 @@ app.singleton('@ostro/contracts/http/kernel', kernel_1.default);
 app.singleton('@ostro/contracts/console/kernel', kernel_2.default);
 const port = (0, function_1.env)('PORT', 8080);
 const otherCall = (0, obj.custom)();
+const repeated = (0, obj.custom)();
 exports.default = app;
 //# sourceMappingURL=app.js.map
 `;
@@ -962,6 +1015,7 @@ exports.default = app;
         const subDir: string = path.join(tmpDir, 'sub');
         fs.mkdirSync(subDir, { recursive: true });
 
+        fs.mkdirSync(path.join(tmpDir, 'node_modules'));
         const mapFile: string = path.join(subDir, 'test.js.map');
         const jsFile: string = path.join(subDir, 'test.js');
         fs.writeFileSync(mapFile, '{"version":3}');
@@ -1045,6 +1099,7 @@ exports.default = app;
         const tmpDir: string = path.join(os.tmpdir(), `test-convert-dist-${Date.now()}`);
         const distDir: string = path.join(tmpDir, '.dist');
         fs.mkdirSync(distDir, { recursive: true });
+        fs.writeFileSync(path.join(tmpDir, 'vite.config.js'), '');
         fs.writeFileSync(path.join(distDir, 'index.js'), 'module.exports = 1;');
         fs.writeFileSync(path.join(tmpDir, 'package.json'), JSON.stringify({ scripts: {}, devDependencies: {} }));
 
@@ -1052,8 +1107,10 @@ exports.default = app;
         jest.spyOn(cmd, 'installJavaScriptLintDependencies').mockResolvedValue();
 
         try {
+            jest.spyOn(cmd, 'runCommandsSync').mockReturnValue('2.0.1');
             await cmd.convertToJavaScript(tmpDir, 'mix');
             expect(fs.existsSync(distDir)).toBe(false);
+            expect(fs.existsSync(path.join(tmpDir, 'vite.config.js'))).toBe(false);
             expect(fs.existsSync(path.join(tmpDir, 'index.js'))).toBe(true);
             expect(fs.existsSync(path.join(tmpDir, 'webpack.mix.js'))).toBe(true);
         } finally {
@@ -1151,6 +1208,11 @@ exports.default = app;
             for (const rel of storageDirs) {
                 expect(fs.existsSync(path.join(tmpDir, rel, '.gitignore'))).toBe(true);
             }
+
+            // A directory may disappear between the existence check and traversal.
+            const exists = jest.spyOn(fs, 'existsSync').mockReturnValueOnce(true).mockReturnValueOnce(false);
+            expect(() => cmd.ensureGitignoreFiles(tmpDir)).not.toThrow();
+            exists.mockRestore();
 
             // Second pass: test when .gitignore files already exist (branches where files exist)
             // Also test branch where gitignore exists alongside .gitignore

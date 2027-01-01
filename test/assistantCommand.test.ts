@@ -156,6 +156,12 @@ describe('AssistantCommand', () => {
         );
         expect(process.exit).not.toHaveBeenCalled();
 
+        Object.defineProperty(cmd, '$console', { value: {
+            commands: [{ name: () => 'assistant', args: ['route:list'] }]
+        } });
+        await cmd.handle();
+        expect(execSpy).toHaveBeenLastCalledWith(expect.any(String), ['route:list'], process.cwd());
+
         // Non-zero exit code
         execSpy.mockReturnValue(42);
         await cmd.handle();
