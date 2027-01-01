@@ -3,12 +3,12 @@
 # OstroJS Framework Installer
 
 [![npm version](https://img.shields.io/npm/v/@ostro/installer.svg)](https://www.npmjs.com/package/@ostro/installer)
-[![Node.js Version](https://img.shields.io/badge/node-%3E%3D%2014.0.0-brightgreen.svg)](https://nodejs.org/)
+[![Node.js Version](https://img.shields.io/badge/node-%3E%3D%2022.0.0-brightgreen.svg)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE.md)
 
 Official Command Line Interface (CLI) installer for scaffolding **OstroJS** applications across macOS, Linux, and Windows.
 
-[Website](https://ostrojs.com) • [Documentation](https://ostrojs.com/docs) • [Repository](https://github.com/ostrojs/installer)
+[Website](https://ostrojs.com) • [Documentation](https://ostrojs.com/docs/2.x/installation) • [Improve Docs](https://github.com/ostrojs/docs) • [Repository](https://github.com/ostrojs/installer)
 
 </div>
 
