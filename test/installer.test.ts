@@ -1168,6 +1168,44 @@ exports.default = app;
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }
     });
+
+    test('updateAppConfigForJavaScript sets typescript to false in config/app.js', () => {
+        const cmd: NewCommand = new NewCommand();
+        const tmpDir: string = fs.mkdtempSync(path.join(os.tmpdir(), 'test-app-config-'));
+        try {
+            // Missing config/app.js is a safe no-op
+            expect(() => cmd.updateAppConfigForJavaScript(tmpDir)).not.toThrow();
+
+            const configDir = path.join(tmpDir, 'config');
+            fs.mkdirSync(configDir, { recursive: true });
+            const appConfigPath = path.join(configDir, 'app.js');
+
+            fs.writeFileSync(
+                appConfigPath,
+                "module.exports = {\n    // typescript: true\n    'typescript': true,\n};\n",
+                'utf8'
+            );
+            cmd.updateAppConfigForJavaScript(tmpDir);
+            expect(fs.readFileSync(appConfigPath, 'utf8')).toBe(
+                "module.exports = {\n    // typescript: true\n    'typescript': false,\n};\n"
+            );
+
+            // Running again when already false leaves content untouched
+            cmd.updateAppConfigForJavaScript(tmpDir);
+            expect(fs.readFileSync(appConfigPath, 'utf8')).toContain("'typescript': false,");
+
+            // Double-quoted and bare keys are also updated
+            fs.writeFileSync(appConfigPath, 'module.exports = {\n  "typescript": true\n};\n', 'utf8');
+            cmd.updateAppConfigForJavaScript(tmpDir);
+            expect(fs.readFileSync(appConfigPath, 'utf8')).toBe('module.exports = {\n  "typescript": false\n};\n');
+
+            fs.writeFileSync(appConfigPath, 'module.exports = {\n  typescript: true\n};\n', 'utf8');
+            cmd.updateAppConfigForJavaScript(tmpDir);
+            expect(fs.readFileSync(appConfigPath, 'utf8')).toBe('module.exports = {\n  typescript: false\n};\n');
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
 });
 
 

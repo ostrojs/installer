@@ -475,6 +475,27 @@ class NewCommand extends Command {
         await this.installJavaScriptLintDependencies(directory);
         this.updateAssistantForJavaScript(directory);
         this.updateJestConfigForJavaScript(directory);
+        this.updateAppConfigForJavaScript(directory);
+    }
+
+    /**
+     * Set typescript: false in config/app.js for pure JavaScript applications.
+     *
+     * @param directory - Application root directory path.
+     */
+    public updateAppConfigForJavaScript(directory: string): void {
+        const configPath: string = path.join(directory, 'config', 'app.js');
+        if (!fs.existsSync(configPath)) {
+            return;
+        }
+        const content: string = fs.readFileSync(configPath, 'utf8');
+        const updated: string = content.replace(
+            /^(\s*['"]?typescript['"]?\s*:\s*)true\b/m,
+            '$1false'
+        );
+        if (updated !== content) {
+            fs.writeFileSync(configPath, updated, 'utf8');
+        }
     }
 
     /**
