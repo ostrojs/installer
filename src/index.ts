@@ -5,22 +5,26 @@
  */
 import ConsoleApplication from '@ostro/console';
 import { program } from 'commander';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import NewCommand from './newCommand';
 import AssistantCommand from './assistantCommand';
 /**
  * Read the installed @ostro/installer version dynamically from package.json.
  *
- * The file sits one directory above both the TypeScript source (src/) and the
- * compiled output (build/), so the same relative path works in development
- * and in the published build. The version is never hardcoded here.
+ * Check the same directory first (published layout), then one directory
+ * above, so the version is found in both the published build and
+ * development. The version is never hardcoded here.
  *
  * @returns The version from package.json, or 'unknown' if it cannot be read.
  */
 function getInstallerVersion(): string {
   try {
-    const packageJson = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')) as { version?: unknown };
+    const sameDirPackageJson = join(__dirname, 'package.json');
+    const packageJsonPath = existsSync(sameDirPackageJson)
+      ? sameDirPackageJson
+      : join(__dirname, '..', 'package.json');
+    const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf8')) as { version?: unknown };
     return typeof packageJson.version === 'string' && packageJson.version.length > 0 ? packageJson.version : 'unknown';
   } catch {
     return 'unknown';
