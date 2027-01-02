@@ -35,7 +35,7 @@ describe('NewCommand', () => {
         const cmd: NewCommand = new NewCommand();
         expect(cmd.$signature).toBe('new');
         expect(cmd.$description).toBe('Create a new OstroJS application');
-        expect(cmd.$options.length).toBe(4);
+        expect(cmd.$options.length).toBe(5);
         expect(cmd.$arguments.length).toBe(2);
     });
 
@@ -1205,6 +1205,252 @@ exports.default = app;
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }
+    });
+
+    describe('--starter option support', () => {
+        test('resolveStarter validates allowed starters and rejects invalid values', () => {
+            const cmd: NewCommand = new NewCommand();
+            expect(cmd.resolveStarter(undefined)).toBeNull();
+            expect(cmd.resolveStarter(null)).toBeNull();
+            expect(cmd.resolveStarter(false)).toBeNull();
+
+            expect(cmd.resolveStarter('api')).toBe('api');
+            expect(cmd.resolveStarter('mvc-web')).toBe('mvc-web');
+            expect(cmd.resolveStarter('react-spa')).toBe('react-spa');
+            expect(cmd.resolveStarter(' API ')).toBe('api');
+
+            expect(() => cmd.resolveStarter('unknown')).toThrow(
+                'Invalid starter "unknown". Allowed starters: api, mvc-web, react-spa.'
+            );
+            expect(() => cmd.resolveStarter('   ')).toThrow(
+                'Invalid starter "". Allowed starters: api, mvc-web, react-spa.'
+            );
+        });
+
+        test('getStarterArchiveUrl and getStarterDownloadCommands support master/dev and POSIX/Windows', () => {
+            const cmd: NewCommand = new NewCommand();
+            expect(cmd.getStarterArchiveUrl()).toBe(
+                'https://github.com/ostrojs/starters/archive/refs/heads/master.tar.gz'
+            );
+            expect(cmd.getStarterArchiveUrl(true)).toBe(
+                'https://github.com/ostrojs/starters/archive/refs/heads/dev.tar.gz'
+            );
+
+            const posixCmds: string[] = cmd.getStarterDownloadCommands(
+                ' https://github.com/ostrojs/starters/archive/refs/heads/master.tar.gz ',
+                'Linux'
+            );
+            expect(posixCmds).toEqual([
+                'curl -fsSL "https://github.com/ostrojs/starters/archive/refs/heads/master.tar.gz" | tar -xzf - --strip 1'
+            ]);
+
+            const winCmds: string[] = cmd.getStarterDownloadCommands(
+                'https://github.com/ostrojs/starters/archive/refs/heads/dev.tar.gz',
+                'Windows_NT'
+            );
+            expect(winCmds).toHaveLength(3);
+            expect(winCmds[0]).toContain('Invoke-WebRequest');
+            expect(winCmds[0]).toContain('dev.tar.gz');
+            expect(winCmds[1]).toBe('tar -xzf starters.tar.gz --strip 1');
+            expect(winCmds[2]).toContain('Remove-Item');
+        });
+
+        test('craftStarter extracts requested template and errors if template is missing', async () => {
+            const cmd: NewCommand = new NewCommand();
+            const stagingDir: string = fs.mkdtempSync(path.join(os.tmpdir(), 'test-starter-stage-'));
+            const runSpy = jest.spyOn(cmd, 'runCommandsAsync').mockImplementation(async (_cmds: string[], options?: { cwd?: string }) => {
+                if (options && options.cwd) {
+                    const tplDir: string = path.join(options.cwd, 'templates', 'api');
+                    fs.mkdirSync(tplDir, { recursive: true });
+                    fs.writeFileSync(path.join(tplDir, 'package.json'), '{"name":"ostro-starter-api"}', 'utf8');
+                    fs.writeFileSync(path.join(tplDir, '.env.example'), 'PORT=3000\n', 'utf8');
+                }
+                return 'ok';
+            });
+
+            try {
+                await cmd.craftStarter('api', stagingDir, 'Linux');
+                expect(runSpy).toHaveBeenCalledWith(
+                    ['curl -fsSL "https://github.com/ostrojs/starters/archive/refs/heads/master.tar.gz" | tar -xzf - --strip 1'],
+                    expect.objectContaining({ cwd: expect.any(String) })
+                );
+                expect(fs.existsSync(path.join(stagingDir, 'package.json'))).toBe(true);
+                expect(fs.existsSync(path.join(stagingDir, '.env.example'))).toBe(true);
+
+                // Missing template throws clear error
+                await expect(cmd.craftStarter('mvc-web', stagingDir, 'Linux', true)).rejects.toThrow(
+                    'Starter template "mvc-web" was not found in ostrojs/starters (expected templates/mvc-web).'
+                );
+            } finally {
+                fs.rmSync(stagingDir, { recursive: true, force: true });
+            }
+        });
+
+        test('getStarterPackageRelativeDirs and copyStarterEnvFiles handle single-package and full-stack layouts', () => {
+            const cmd: NewCommand = new NewCommand();
+            const singleDir: string = fs.mkdtempSync(path.join(os.tmpdir(), 'test-starter-single-'));
+            const fullStackDir: string = fs.mkdtempSync(path.join(os.tmpdir(), 'test-starter-fullstack-'));
+            const emptyDir: string = fs.mkdtempSync(path.join(os.tmpdir(), 'test-starter-empty-'));
+            try {
+                expect(cmd.getStarterPackageRelativeDirs(emptyDir)).toEqual([]);
+
+                // Single-package (api / mvc-web)
+                fs.writeFileSync(path.join(singleDir, 'package.json'), '{}', 'utf8');
+                fs.writeFileSync(path.join(singleDir, '.env.example'), 'PORT=3000\n', 'utf8');
+                expect(cmd.getStarterPackageRelativeDirs(singleDir)).toEqual(['']);
+                cmd.copyStarterEnvFiles(singleDir);
+                expect(fs.readFileSync(path.join(singleDir, '.env'), 'utf8')).toBe('PORT=3000\n');
+
+                // Full-stack (react-spa)
+                fs.mkdirSync(path.join(fullStackDir, 'backend'), { recursive: true });
+                fs.mkdirSync(path.join(fullStackDir, 'frontend'), { recursive: true });
+                fs.writeFileSync(path.join(fullStackDir, 'backend', 'package.json'), '{}', 'utf8');
+                fs.writeFileSync(path.join(fullStackDir, 'backend', '.env.example'), 'PORT=3000\n', 'utf8');
+                fs.writeFileSync(path.join(fullStackDir, 'frontend', 'package.json'), '{}', 'utf8');
+                expect(cmd.getStarterPackageRelativeDirs(fullStackDir)).toEqual(['backend', 'frontend']);
+                cmd.copyStarterEnvFiles(fullStackDir);
+                expect(fs.readFileSync(path.join(fullStackDir, 'backend', '.env'), 'utf8')).toBe('PORT=3000\n');
+                expect(fs.existsSync(path.join(fullStackDir, 'frontend', '.env'))).toBe(false);
+            } finally {
+                fs.rmSync(singleDir, { recursive: true, force: true });
+                fs.rmSync(fullStackDir, { recursive: true, force: true });
+                fs.rmSync(emptyDir, { recursive: true, force: true });
+            }
+        });
+
+        test('handle rejects unknown --starter with clear error before touching filesystem', async () => {
+            const cmd: NewCommand = new NewCommand();
+            cmd.output = { writeln: jest.fn(), write: jest.fn() };
+            cmd.error = jest.fn();
+            cmd.info = jest.fn();
+            cmd.input = {
+                getArgument: jest.fn().mockReturnValue('my-app'),
+                getOption: jest.fn().mockImplementation((opt: string) => {
+                    if (opt === 'starter') return 'nonexistent';
+                    if (opt === 'force') return true;
+                    return false;
+                })
+            };
+
+            const rmSpy = jest.spyOn(fs, 'rmSync').mockImplementation(() => {});
+            const syncSpy = jest.spyOn(cmd, 'runCommandsSync').mockReturnValue('2.0.1');
+
+            await cmd.handle();
+
+            expect(cmd.error).toHaveBeenCalledWith(
+                expect.stringContaining('Invalid starter "nonexistent". Allowed starters: api, mvc-web, react-spa.')
+            );
+            expect(rmSpy).not.toHaveBeenCalled();
+            expect(syncSpy).not.toHaveBeenCalled();
+            expect(process.exit).toHaveBeenCalledWith(1);
+        });
+
+        test('handle scaffolds single-package starter (api) offline without touching @ostro/ostro tarball', async () => {
+            const cmd: NewCommand = new NewCommand();
+            const workspaceDir: string = fs.mkdtempSync(path.join(os.tmpdir(), 'test-starter-api-ws-'));
+            const destDir: string = path.join(workspaceDir, 'my-api');
+            const cwdSpy = jest.spyOn(process, 'cwd').mockReturnValue(workspaceDir);
+
+            cmd.output = { writeln: jest.fn(), write: jest.fn() };
+            cmd.error = jest.fn();
+            cmd.info = jest.fn();
+            cmd.input = {
+                getArgument: jest.fn().mockReturnValue('my-api'),
+                getOption: jest.fn().mockImplementation((opt: string) => {
+                    if (opt === 'starter') return 'api';
+                    if (opt === 'dev') return true;
+                    return false;
+                })
+            };
+
+            jest.spyOn(os, 'type').mockReturnValue('Linux');
+            const syncSpy = jest.spyOn(cmd, 'runCommandsSync').mockImplementation((cmds: string[]): string => {
+                const cmdStr: string = cmds[0];
+                if (cmdStr.includes('npm show @ostro/installer version')) return '2.0.1';
+                if (cmdStr.includes('npm ls @ostro/installer -g version')) return '@ostro/installer@2.0.1';
+                return '';
+            });
+            const craftSpy = jest.spyOn(cmd, 'craftStarter').mockImplementation(async (_s, dir) => {
+                fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"ostro-starter-api"}', 'utf8');
+                fs.writeFileSync(path.join(dir, '.env.example'), 'PORT=3000\n', 'utf8');
+            });
+            const npmSpy = jest.spyOn(cmd, 'runNpmInstallWithRealtimeLog').mockResolvedValue(undefined);
+            const fixSymlinksSpy = jest.spyOn(cmd, 'fixBinSymlinks').mockImplementation(() => {});
+
+            try {
+                await cmd.handle();
+
+                expect(craftSpy).toHaveBeenCalledWith('api', expect.any(String), 'Linux', true);
+                expect(syncSpy).not.toHaveBeenCalledWith([expect.stringContaining('npm v @ostro/ostro')]);
+                expect(npmSpy).toHaveBeenCalledTimes(1);
+                expect(fixSymlinksSpy).toHaveBeenCalledTimes(1);
+                expect(fs.readFileSync(path.join(destDir, '.env'), 'utf8')).toBe('PORT=3000\n');
+                expect(fs.existsSync(path.join(destDir, 'package.json'))).toBe(true);
+                expect(cmd.info).toHaveBeenCalledWith('Starter "api" crafted');
+                expect(cmd.info).toHaveBeenCalledWith('Environment file generated');
+                expect(cmd.info).toHaveBeenCalledWith('Dependencies installed');
+                expect(cmd.info).toHaveBeenCalledWith('Starter "api" ready at destination');
+                expect(cmd.output.writeln).toHaveBeenCalledWith('<fg=cyan>cd my-api</fg>');
+                expect(cmd.output.writeln).toHaveBeenCalledWith('<fg=cyan>npm run dev</fg>');
+                expect(process.exit).not.toHaveBeenCalled();
+            } finally {
+                cwdSpy.mockRestore();
+                fs.rmSync(workspaceDir, { recursive: true, force: true });
+            }
+        });
+
+        test('handle scaffolds full-stack starter (react-spa) and installs backend and frontend dependencies', async () => {
+            const cmd: NewCommand = new NewCommand();
+            const workspaceDir: string = fs.mkdtempSync(path.join(os.tmpdir(), 'test-starter-spa-ws-'));
+            const destDir: string = path.join(workspaceDir, 'my-spa');
+            const cwdSpy = jest.spyOn(process, 'cwd').mockReturnValue(workspaceDir);
+
+            cmd.output = { writeln: jest.fn(), write: jest.fn() };
+            cmd.error = jest.fn();
+            cmd.info = jest.fn();
+            cmd.input = {
+                getArgument: jest.fn().mockReturnValue('my-spa'),
+                getOption: jest.fn().mockImplementation((opt: string) => {
+                    if (opt === 'starter') return 'react-spa';
+                    return false;
+                })
+            };
+
+            jest.spyOn(os, 'type').mockReturnValue('Linux');
+            jest.spyOn(cmd, 'runCommandsSync').mockImplementation((cmds: string[]): string => {
+                const cmdStr: string = cmds[0];
+                if (cmdStr.includes('npm show @ostro/installer version')) return '2.0.1';
+                if (cmdStr.includes('npm ls @ostro/installer -g version')) return '@ostro/installer@2.0.1';
+                return '';
+            });
+            jest.spyOn(cmd, 'craftStarter').mockImplementation(async (_s, dir) => {
+                fs.mkdirSync(path.join(dir, 'backend'), { recursive: true });
+                fs.mkdirSync(path.join(dir, 'frontend'), { recursive: true });
+                fs.writeFileSync(path.join(dir, 'backend', 'package.json'), '{}', 'utf8');
+                fs.writeFileSync(path.join(dir, 'backend', '.env.example'), 'PORT=3000\n', 'utf8');
+                fs.writeFileSync(path.join(dir, 'frontend', 'package.json'), '{}', 'utf8');
+            });
+            const npmSpy = jest.spyOn(cmd, 'runNpmInstallWithRealtimeLog').mockResolvedValue(undefined);
+            const fixSymlinksSpy = jest.spyOn(cmd, 'fixBinSymlinks').mockImplementation(() => {});
+
+            try {
+                await cmd.handle();
+
+                expect(npmSpy).toHaveBeenCalledTimes(2);
+                expect(npmSpy).toHaveBeenNthCalledWith(1, expect.stringMatching(/backend$/), '[4/5]');
+                expect(npmSpy).toHaveBeenNthCalledWith(2, expect.stringMatching(/frontend$/), '[4/5]');
+                expect(fixSymlinksSpy).toHaveBeenCalledTimes(2);
+                expect(fs.readFileSync(path.join(destDir, 'backend', '.env'), 'utf8')).toBe('PORT=3000\n');
+                expect(fs.existsSync(path.join(destDir, 'frontend', 'package.json'))).toBe(true);
+                expect(cmd.info).toHaveBeenCalledWith('Starter "react-spa" ready at destination');
+                expect(cmd.output.writeln).toHaveBeenCalledWith('<fg=cyan>cd my-spa/backend && npm run dev</fg>');
+                expect(cmd.output.writeln).toHaveBeenCalledWith('<fg=cyan>cd my-spa/frontend && npm run dev</fg>');
+                expect(process.exit).not.toHaveBeenCalled();
+            } finally {
+                cwdSpy.mockRestore();
+                fs.rmSync(workspaceDir, { recursive: true, force: true });
+            }
+        });
     });
 });
 

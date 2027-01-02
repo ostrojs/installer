@@ -6,6 +6,8 @@ import path from 'node:path';
 import Command from '@ostro/console/command';
 import type { ExecOptions, ExecSyncOptions } from 'node:child_process';
 
+export type StarterName = 'api' | 'mvc-web' | 'react-spa';
+
 interface NewCommand {
     input: {
         getArgument(name: string): any;
@@ -23,6 +25,16 @@ interface NewCommand {
  * Command class for initializing a new OstroJS application across Linux, macOS, and Windows.
  */
 class NewCommand extends Command {
+
+    /**
+     * Allowed official starter kits from ostrojs/starters.
+     */
+    public static readonly ALLOWED_STARTERS: readonly StarterName[] = ['api', 'mvc-web', 'react-spa'] as const;
+
+    /**
+     * GitHub repository hosting official starter kits.
+     */
+    public static readonly STARTERS_REPO: string = 'ostrojs/starters';
 
     /**
      * The console command signature.
@@ -46,7 +58,11 @@ class NewCommand extends Command {
             this.createOption('--dev', 'Installs the latest "development" release'),
             this.createOption('--force', 'Forces install even if the directory already exists').default(false),
             this.createOption('--format <type>', 'Format of the application framework (js or ts)').default('ts').choices(['js', 'ts']),
-            this.createOption('--builder <type>', 'Frontend asset bundler (vite or mix)').default('vite').choices(['vite', 'mix'])
+            this.createOption('--builder <type>', 'Frontend asset bundler (vite or mix)').default('vite').choices(['vite', 'mix']),
+            this.createOption(
+                '--starter <name>',
+                `Official starter kit from ${NewCommand.STARTERS_REPO}`
+            ).choices(NewCommand.ALLOWED_STARTERS)
         ];
     }
 
@@ -90,6 +106,9 @@ class NewCommand extends Command {
             const $name: string = this.input.getArgument('name');
             $directory = $name !== '.' ? path.resolve(process.cwd(), $name) : '.';
 
+            const starter: StarterName | null = this.resolveStarter(this.input.getOption('starter'));
+            const totalSteps: number = starter ? 5 : 7;
+
             if (!this.input.getOption('force')) {
                 this.verifyApplicationDoesntExist($directory);
             }
@@ -102,7 +121,7 @@ class NewCommand extends Command {
             let $existingVersion: string = (this.runCommandsSync(['npm ls @ostro/installer -g version --depth=0']) || '');
             $existingVersion = $existingVersion.replace(/[^@]*@ostro\/installer@([\w.-]+)\s*/, '$1').trim();
 
-            this.output.write('[1/7] ');
+            this.output.write(`[1/${totalSteps}] `);
             const versionMessage: string = $existingVersion === $currentVersion
                 ? '@ostro/installer version verified'
                 : 'Update required: "npm install @ostro/installer@latest -g"';
@@ -112,14 +131,6 @@ class NewCommand extends Command {
             } else {
                 this.info(versionMessage);
             }
-
-            const formatArg: string = String(this.input.getArgument('format') || '').toLowerCase();
-            const formatOption: string = String(this.input.getOption('format') || 'ts').toLowerCase();
-            const chosenFormat: string = (formatArg === 'js' || formatArg === 'ts') ? formatArg : formatOption;
-            const format: 'js' | 'ts' = chosenFormat === 'js' ? 'js' : 'ts';
-
-            const builderOption: string = String(this.input.getOption('builder') || 'vite').toLowerCase();
-            const builder: 'vite' | 'mix' = builderOption === 'mix' ? 'mix' : 'vite';
 
             const osType: string = os.type();
             if ($directory !== '.' && this.input.getOption('force')) {
@@ -131,6 +142,67 @@ class NewCommand extends Command {
             }
 
             tempWorkingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ostro-install-'));
+
+            if (starter) {
+                this.startSpinner('[2/5]', `Crafting "${starter}" starter in staging...`);
+                await this.craftStarter(starter, tempWorkingDir, osType, Boolean(this.input.getOption('dev')));
+                this.ensureGitignoreFiles(tempWorkingDir);
+                this.stopSpinnerAndClear();
+                this.output.write('[2/5] ');
+                this.info(`Starter "${starter}" crafted`);
+
+                this.copyStarterEnvFiles(tempWorkingDir);
+                this.output.write('[3/5] ');
+                this.info('Environment file generated');
+
+                const pkgRelDirs: string[] = this.getStarterPackageRelativeDirs(tempWorkingDir);
+                this.updateSingleLine('[4/5]', 'Installing dependencies...');
+                for (const relDir of pkgRelDirs) {
+                    const pkgDir: string = relDir ? path.join(tempWorkingDir, relDir) : tempWorkingDir;
+                    await this.runNpmInstallWithRealtimeLog(pkgDir, '[4/5]');
+                }
+                this.clearLine();
+                this.output.write('[4/5] ');
+                this.info('Dependencies installed');
+
+                this.startSpinner('[5/5]', 'Publishing to destination directory...');
+                fs.mkdirSync($directory, { recursive: true });
+                directoryCreated = true;
+                fs.cpSync(tempWorkingDir, $directory, { recursive: true });
+                for (const relDir of pkgRelDirs) {
+                    const destPkgDir: string = relDir ? path.join($directory, relDir) : $directory;
+                    const srcPkgDir: string = relDir ? path.join(tempWorkingDir, relDir) : tempWorkingDir;
+                    this.fixBinSymlinks(destPkgDir, srcPkgDir);
+                }
+                this.stopSpinnerAndClear();
+
+                try {
+                    fs.rmSync(tempWorkingDir, { recursive: true, force: true });
+                    tempWorkingDir = null;
+                } catch (_) { }
+
+                this.output.write('[5/5] ');
+                this.info(`Starter "${starter}" ready at destination`);
+                process.stdout.write('\n\n');
+                this.output.writeln('<comment>Application ready! Build something amazing.</comment>');
+                process.stdout.write('\n');
+                if (starter === 'react-spa') {
+                    this.output.writeln(`<fg=cyan>cd ${path.posix.join($name, 'backend')} && npm run dev</fg>`);
+                    this.output.writeln(`<fg=cyan>cd ${path.posix.join($name, 'frontend')} && npm run dev</fg>`);
+                } else {
+                    this.output.writeln('<fg=cyan>cd ' + $name + '</fg>');
+                    this.output.writeln('<fg=cyan>npm run dev</fg>');
+                }
+                return;
+            }
+
+            const formatArg: string = String(this.input.getArgument('format') || '').toLowerCase();
+            const formatOption: string = String(this.input.getOption('format') || 'ts').toLowerCase();
+            const chosenFormat: string = (formatArg === 'js' || formatArg === 'ts') ? formatArg : formatOption;
+            const format: 'js' | 'ts' = chosenFormat === 'js' ? 'js' : 'ts';
+
+            const builderOption: string = String(this.input.getOption('builder') || 'vite').toLowerCase();
+            const builder: 'vite' | 'mix' = builderOption === 'mix' ? 'mix' : 'vite';
 
             const targetPkg: string = this.input.getOption('dev') ? '@ostro/ostro@dev' : '@ostro/ostro@latest';
             const registryFlag: string = process.env.npm_config_registry ? ` --registry ${process.env.npm_config_registry}` : '';
@@ -242,6 +314,127 @@ class NewCommand extends Command {
                 } catch (_) { }
             }
             process.exit(1);
+        }
+    }
+
+    /**
+     * Validate and normalize the optional `--starter` option value.
+     *
+     * @param rawStarter - Raw option value from CLI input.
+     * @returns Normalized starter name, or null when omitted.
+     */
+    public resolveStarter(rawStarter: unknown): StarterName | null {
+        if (rawStarter === undefined || rawStarter === null || rawStarter === false) {
+            return null;
+        }
+        const raw: string = String(rawStarter).trim();
+        const normalized: string = raw.toLowerCase();
+        if (!(NewCommand.ALLOWED_STARTERS as readonly string[]).includes(normalized)) {
+            throw new Error(
+                `Invalid starter "${raw}". Allowed starters: ${NewCommand.ALLOWED_STARTERS.join(', ')}.`
+            );
+        }
+        return normalized as StarterName;
+    }
+
+    /**
+     * Build the GitHub tarball archive URL for official starter kits.
+     *
+     * @param isDev - Whether to use the `dev` branch instead of `master`.
+     * @returns Tarball archive URL.
+     */
+    public getStarterArchiveUrl(isDev: boolean = false): string {
+        const branch: string = isDev ? 'dev' : 'master';
+        return `https://github.com/${NewCommand.STARTERS_REPO}/archive/refs/heads/${branch}.tar.gz`;
+    }
+
+    /**
+     * Build platform-specific commands to download and extract the starter archive.
+     *
+     * @param archiveUrl - Tarball archive URL.
+     * @param osType - Operating system identifier from `os.type()`.
+     * @returns Shell commands to execute sequentially inside the extraction directory.
+     */
+    public getStarterDownloadCommands(archiveUrl: string, osType: string): string[] {
+        const trimmedUrl: string = archiveUrl.trim();
+        if (osType === 'Windows_NT') {
+            return [
+                `powershell -Command "Invoke-WebRequest -Uri '${trimmedUrl}' -OutFile 'starters.tar.gz'"`,
+                'tar -xzf starters.tar.gz --strip 1',
+                `powershell -Command "Remove-Item -Force 'starters.tar.gz'"`
+            ];
+        }
+        return [
+            `curl -fsSL "${trimmedUrl}" | tar -xzf - --strip 1`
+        ];
+    }
+
+    /**
+     * Download the official starter repository archive and copy the selected template into `tempWorkingDir`.
+     *
+     * @param starter - Validated starter kit name.
+     * @param tempWorkingDir - Staging directory for the scaffolded application.
+     * @param osType - Operating system identifier from `os.type()`.
+     * @param isDev - Whether to pull from the `dev` branch.
+     */
+    public async craftStarter(
+        starter: StarterName,
+        tempWorkingDir: string,
+        osType: string,
+        isDev: boolean = false
+    ): Promise<void> {
+        const archiveDir: string = fs.mkdtempSync(path.join(os.tmpdir(), 'ostro-starters-'));
+        try {
+            const archiveUrl: string = this.getStarterArchiveUrl(isDev);
+            const commands: string[] = this.getStarterDownloadCommands(archiveUrl, osType);
+            await this.runCommandsAsync(commands, { cwd: archiveDir });
+
+            const templateDir: string = path.join(archiveDir, 'templates', starter);
+            if (!fs.existsSync(templateDir)) {
+                throw new Error(
+                    `Starter template "${starter}" was not found in ${NewCommand.STARTERS_REPO} (expected templates/${starter}).`
+                );
+            }
+            fs.cpSync(templateDir, tempWorkingDir, { recursive: true });
+        } finally {
+            try {
+                fs.rmSync(archiveDir, { recursive: true, force: true });
+            } catch (_) { }
+        }
+    }
+
+    /**
+     * Discover package directories inside a starter kit (root, or `backend` / `frontend` for full-stack starters).
+     *
+     * @param directory - Starter root directory.
+     * @returns Relative sub-directory paths containing a `package.json`.
+     */
+    public getStarterPackageRelativeDirs(directory: string): string[] {
+        if (fs.existsSync(path.join(directory, 'package.json'))) {
+            return [''];
+        }
+        const subdirs: string[] = [];
+        for (const candidate of ['backend', 'frontend']) {
+            if (fs.existsSync(path.join(directory, candidate, 'package.json'))) {
+                subdirs.push(candidate);
+            }
+        }
+        return subdirs;
+    }
+
+    /**
+     * Copy `.env.example` to `.env` for single-package or full-stack starter layouts.
+     *
+     * @param directory - Starter root directory.
+     */
+    public copyStarterEnvFiles(directory: string): void {
+        for (const relDir of ['', 'backend', 'frontend']) {
+            const targetDir: string = relDir ? path.join(directory, relDir) : directory;
+            const envExamplePath: string = path.join(targetDir, '.env.example');
+            const envPath: string = path.join(targetDir, '.env');
+            if (fs.existsSync(envExamplePath)) {
+                fs.copyFileSync(envExamplePath, envPath);
+            }
         }
     }
 
