@@ -57,13 +57,14 @@ const args = process.argv.slice(2);
 if (args[0] === '-v' || args[0] === '--version') {
   console.log(installerVersion);
   process.exit(0);
+} else {
+  $app.run(args)
+    .then((): void => {
+      process.exit(0);
+    })
+    .catch((err: unknown): void => {
+      console.error(err);
+      process.exit(1);
+    });
 }
-$app.run(args)
-  .then((): void => {
-    process.exit(0);
-  })
-  .catch((err: unknown): void => {
-    console.error(err);
-    process.exit(1);
-  });
 export default $app;
