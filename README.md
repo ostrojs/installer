@@ -49,6 +49,7 @@ node app.js
 | `ostro new .` | Scaffolds a new application directly inside the current directory. |
 | `ostro new <name> --force` | Forces creation even if the target directory already exists (overwrites). |
 | `ostro new <name> --dev` | Installs the latest development release (`dev-master`). |
+| `ostro new <name> --starter=<name>` | Scaffolds an official starter kit from [ostrojs/starters](https://github.com/ostrojs/starters) (`api`, `mvc-web`, `react-spa`). |
 
 ---
 
