@@ -71,9 +71,7 @@ describe('CLI Index Entry Point', () => {
     test('runs assistant command with allowUnknownOption', async () => {
         process.argv = ['node', 'index.js', 'assistant', 'test'];
         const commander = require('commander');
-        const program = commander.program;
-        const assistantCommand = program.commands.find((c: any) => c.name() === 'assistant');
-        const allowUnknownOptionSpy = jest.spyOn(assistantCommand, 'allowUnknownOption');
+        const allowUnknownOptionSpy = jest.spyOn(commander.Command.prototype, 'allowUnknownOption');
         const _ConsoleApp = require('@ostro/console');
         const ConsoleApplication = _ConsoleApp.default || _ConsoleApp;
         const runSpy = jest.spyOn(ConsoleApplication.prototype, 'run').mockResolvedValue(0);
